@@ -183,6 +183,24 @@ var LabelPresets = []LabelPreset{
 
 	// Dymo LabelWriter series
 	{
+		Key:         "dymo_11355",
+		Name:        "11355",
+		Brand:       brandDymo,
+		Width:       51,
+		Height:      19,
+		Continuous:  false,
+		Description: "Multi-Purpose Labels 2\" x 3/4\"",
+	},
+	{
+		Key:         "dymo_99012",
+		Name:        "99012",
+		Brand:       brandDymo,
+		Width:       89,
+		Height:      36,
+		Continuous:  false,
+		Description: "Large Address Labels 3-1/2\" x 1-3/8\"",
+	},
+	{
 		Key:         "dymo_30252",
 		Name:        "30252",
 		Brand:       brandDymo,
