@@ -1753,6 +1753,8 @@ export interface LabelTemplatePrintLocationsRequest {
   locationIds: string[];
   /** Locations with individual quantities */
   locations: LabelPrintLocation[];
+  /** Explicit printer ID; empty means automatic routing */
+  printer?: string;
 }
 
 export interface LabelTemplatePrintRequest {
@@ -1762,6 +1764,8 @@ export interface LabelTemplatePrintRequest {
   itemIds: string[];
   /** Items with individual quantities */
   items: LabelPrintItem[];
+  /** Explicit printer ID; empty means automatic routing */
+  printer?: string;
 }
 
 export interface LabelTemplatePrintResponse {

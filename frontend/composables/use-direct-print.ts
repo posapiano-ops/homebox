@@ -28,23 +28,27 @@ export function useDirectPrint() {
    * @param templateId - Template to use
    * @param itemsOrIds - Either array of item IDs (backward compatible) or items with quantities
    * @param defaultCopies - Default copies per label if not specified per-item
+   * @param printer - Explicit printer ID; empty means automatic routing
    */
   async function printLabels(
     templateId: string,
     itemsOrIds: string[] | LabelPrintItem[],
-    defaultCopies: number = 1
+    defaultCopies: number = 1,
+    printer: string = ""
   ): Promise<LabelTemplatePrintResponse | null> {
-    // Check if we have items with quantities or just IDs
     const hasQuantities = itemsOrIds.length > 0 && typeof itemsOrIds[0] === "object";
 
     const { data, error } = await api.labelTemplates.print(templateId, {
       itemIds: hasQuantities ? [] : (itemsOrIds as string[]),
       items: hasQuantities ? (itemsOrIds as LabelPrintItem[]) : [],
       copies: defaultCopies,
+      printer: printer,
     });
+
     if (error) {
       throw new Error(t("components.label_template.toast.print_failed"));
     }
+
     return data;
   }
 
@@ -57,19 +61,22 @@ export function useDirectPrint() {
   async function printLocationLabels(
     templateId: string,
     locationsOrIds: string[] | LabelPrintLocation[],
-    defaultCopies: number = 1
+    defaultCopies: number = 1,
+    printer: string = ""
   ): Promise<LabelTemplatePrintResponse | null> {
-    // Check if we have locations with quantities or just IDs
     const hasQuantities = locationsOrIds.length > 0 && typeof locationsOrIds[0] === "object";
 
     const { data, error } = await api.labelTemplates.printLocations(templateId, {
       locationIds: hasQuantities ? [] : (locationsOrIds as string[]),
       locations: hasQuantities ? (locationsOrIds as LabelPrintLocation[]) : [],
       copies: defaultCopies,
+      printer: printer,
     });
+
     if (error) {
       throw new Error(t("components.label_template.toast.print_failed"));
     }
+
     return data;
   }
 

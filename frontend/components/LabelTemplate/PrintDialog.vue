@@ -150,6 +150,27 @@
         <p v-if="selectedDestinationInfo?.hint" class="text-xs text-muted-foreground">
           {{ selectedDestinationInfo.hint }}
         </p>
+
+        <div v-if="selectedDestination === SERVER" class="max-w-sm space-y-2">
+          <Label>{{ $t("components.label_template.print_dialog.printer") }}</Label>
+          <Select v-model="selectedPrinter">
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="automatic">
+                {{ $t("components.label_template.print_dialog.printer_automatic") }}
+              </SelectItem>
+              <SelectItem value="raspberry">
+                {{ $t("components.label_template.print_dialog.printer_raspberry") }}
+              </SelectItem>
+              <SelectItem value="orange">
+                {{ $t("components.label_template.print_dialog.printer_orange") }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
         <p v-if="!labelPrinting" class="text-xs text-muted-foreground">
           {{ $t("components.label_template.print_dialog.server_print_disabled_hint") }}
         </p>
@@ -192,10 +213,12 @@
   import { Input } from "@/components/ui/input";
   import { useDialog, DialogID } from "@/components/ui/dialog-provider/utils";
   import BaseModal from "@/components/App/CreateModal.vue";
+  import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
   type PrintMode = "item" | "location";
   const BROWSER = "_browser";
   const SERVER = "_server";
+  const AUTOMATIC = "automatic";
 
   const { t } = useI18n();
   const measurement = useMeasurement();
@@ -206,6 +229,7 @@
   const { find: findPreset, title: presetTitle } = useLabelPresetLookup();
   const { printLabels, printLocationLabels } = useDirectPrint();
   const { labelPrinting } = useServerLabelPrinting();
+  const selectedPrinter = ref<string>(AUTOMATIC);
 
   const mode = ref<PrintMode>("item");
   const itemIds = ref<string[]>([]);
@@ -387,10 +411,12 @@
     isRendering.value = true;
     try {
       const withQty = currentIds.value.map(id => ({ id, quantity: getQuantity(id) }));
+      const printer = selectedPrinter.value === AUTOMATIC ? "" : selectedPrinter.value;
+
       const result =
         mode.value === "location"
-          ? await printLocationLabels(selectedTemplateId.value, withQty)
-          : await printLabels(selectedTemplateId.value, withQty);
+          ? await printLocationLabels(selectedTemplateId.value, withQty, 1, printer)
+          : await printLabels(selectedTemplateId.value, withQty, 1, printer);
 
       if (result?.success) {
         toast.success(result.message || t("components.label_template.toast.print_sent", { count: result.labelCount }));
@@ -418,6 +444,7 @@
       }
 
       quantities.value = {};
+      selectedPrinter.value = AUTOMATIC;
       if (previewUrl.value) {
         URL.revokeObjectURL(previewUrl.value);
         previewUrl.value = null;

@@ -67,6 +67,7 @@ type Config struct {
 	Auth       AuthConfig     `yaml:"auth"`
 	Notifier   NotifierConf   `yaml:"notifier"`
 	Search     SearchConf     `yaml:"search"`
+	Printers   PrintersConf   `yaml:"printers"`
 }
 
 // SearchConf selects and configures the free-text search engine. The default
@@ -197,6 +198,81 @@ type LabelMakerConf struct {
 	LabelServiceTimeout   *time.Duration `yaml:"label_service_timeout"`
 	RegularFontPath       *string        `yaml:"regular_font_path"`
 	BoldFontPath          *string        `yaml:"bold_font_path"`
+}
+
+// PrintersConf configures available label printers and automatic routing rules.
+type PrintersConf struct {
+	Default string         `yaml:"default"`
+	Hosts   map[string]string `yaml:"hosts"`
+	Ports   map[string]int    `yaml:"ports"`
+	Rules   map[string]string `yaml:"rules"`
+}
+
+var printerIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
+var printerHostPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$`)
+
+// Validate checks the printer configuration.
+func (c PrintersConf) Validate() error {
+	if c.Default == "" && len(c.Hosts) == 0 && len(c.Ports) == 0 && len(c.Rules) == 0 {
+		return nil
+	}
+
+	if !printerIDPattern.MatchString(c.Default) {
+		return fmt.Errorf("printers.default: invalid or empty printer ID %q", c.Default)
+	}
+
+	if len(c.Hosts) == 0 {
+		return fmt.Errorf("printers.hosts: at least one printer host is required")
+	}
+
+	if len(c.Hosts) != len(c.Ports) {
+		return fmt.Errorf("printers: hosts and ports must define the same printers")
+	}
+
+	for id, host := range c.Hosts {
+		if !printerIDPattern.MatchString(id) {
+			return fmt.Errorf("printers.hosts: invalid printer ID %q", id)
+		}
+
+		if host == "" || strings.TrimSpace(host) != host {
+			return fmt.Errorf("printers.hosts.%s: host cannot be empty or contain surrounding whitespace", id)
+		}
+
+		if net.ParseIP(host) == nil && !printerHostPattern.MatchString(host) {
+			return fmt.Errorf("printers.hosts.%s: invalid host %q", id, host)
+		}
+
+		port, ok := c.Ports[id]
+		if !ok {
+			return fmt.Errorf("printers.ports: missing port for printer %q", id)
+		}
+
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("printers.ports.%s: port must be between 1 and 65535", id)
+		}
+	}
+
+	for id := range c.Ports {
+		if _, ok := c.Hosts[id]; !ok {
+			return fmt.Errorf("printers.ports: printer %q has no corresponding host", id)
+		}
+	}
+
+	if _, ok := c.Hosts[c.Default]; !ok {
+		return fmt.Errorf("printers.default: printer %q is not configured", c.Default)
+	}
+
+	for tag, printer := range c.Rules {
+		if strings.TrimSpace(tag) == "" || strings.TrimSpace(tag) != tag {
+			return fmt.Errorf("printers.rules: tag cannot be empty or contain surrounding whitespace")
+		}
+
+		if _, ok := c.Hosts[printer]; !ok {
+			return fmt.Errorf("printers.rules: tag %q references unknown printer %q", tag, printer)
+		}
+	}
+
+	return nil
 }
 
 type OIDCConf struct {
@@ -400,6 +476,10 @@ func New(buildstr string, description string) (*Config, error) {
 
 	if err := cfg.Auth.WorkloadIdentity.Validate(); err != nil {
 		return &cfg, fmt.Errorf("invalid workload identity config: %w", err)
+	}
+
+	if err := cfg.Printers.Validate(); err != nil {
+		return &cfg, fmt.Errorf("invalid printer config: %w", err)
 	}
 
 	cfg.Web.AppBase, err = normalizePath(cfg.Web.AppBase)

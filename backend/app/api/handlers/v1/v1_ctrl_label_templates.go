@@ -505,20 +505,68 @@ func renderLabelsPNGSheet(w http.ResponseWriter, renderer *labelmaker.TemplateRe
 	return err
 }
 
+func resolvePrinter(cfg *config.Config, manualPrinter string, tags []string) (string, int, error) {
+	printers := cfg.Printers
+
+	// 1. Selezione manuale: ha la precedenza su tutto.
+	if manualPrinter != "" {
+		host, ok := printers.Hosts[manualPrinter]
+		if !ok {
+			return "", 0, fmt.Errorf("stampante non configurata: %s", manualPrinter)
+		}
+
+		port, ok := printers.Ports[manualPrinter]
+		if !ok {
+			return "", 0, fmt.Errorf("porta non configurata per la stampante: %s", manualPrinter)
+		}
+
+		return host, port, nil
+	}
+
+	// 2. Regole automatiche basate sui tag dell'entità.
+	for _, tag := range tags {
+		if printerID, ok := printers.Rules[tag]; ok {
+			host, hostOK := printers.Hosts[printerID]
+			port, portOK := printers.Ports[printerID]
+
+			if hostOK && portOK {
+				return host, port, nil
+			}
+		}
+	}
+
+	// 3. Stampante predefinita.
+	if printers.Default != "" {
+		host, hostOK := printers.Hosts[printers.Default]
+		port, portOK := printers.Ports[printers.Default]
+
+		if hostOK && portOK {
+			return host, port, nil
+		}
+
+		return "", 0, fmt.Errorf("stampante predefinita non configurata correttamente")
+	}
+
+	// Configurazione stampanti assente: mantiene il comportamento precedente.
+	return "", 0, nil
+}
+
 // printTemplateLabel sends a rendered label PNG to the admin-configured print
 // command. Width and Height are the rendered image size in pixels at the
 // template DPI, WidthMm and HeightMm come from the template itself.
-func printTemplateLabel(ctx context.Context, cfg *config.Config, tmpl repo.LabelTemplateOut, pngData []byte, title, labelURL string, copies int) error {
+func printTemplateLabel(ctx context.Context, cfg *config.Config, tmpl repo.LabelTemplateOut, pngData []byte, title, labelURL string, copies int, printerHost string, printerPort int) error {
 	dpi := tmpl.DPI
 	if dpi <= 0 {
 		dpi = 300
 	}
 	data := map[string]string{
-		"TitleText": title,
-		"URL":       labelURL,
-		"Dpi":       strconv.Itoa(dpi),
-		"WidthMm":   strconv.FormatFloat(tmpl.Width, 'f', -1, 64),
-		"HeightMm":  strconv.FormatFloat(tmpl.Height, 'f', -1, 64),
+		"TitleText":   title,
+		"URL":         labelURL,
+		"Dpi":         strconv.Itoa(dpi),
+		"WidthMm":     strconv.FormatFloat(tmpl.Width, 'f', -1, 64),
+		"HeightMm":    strconv.FormatFloat(tmpl.Height, 'f', -1, 64),
+		"PrinterHost": printerHost,
+		"PrinterPort": strconv.Itoa(printerPort),
 	}
 	if cfgImg, err := png.DecodeConfig(bytes.NewReader(pngData)); err == nil {
 		data["Width"] = strconv.Itoa(cfgImg.Width)
@@ -567,9 +615,10 @@ func clampCopies(n int) int {
 
 // LabelTemplatePrintRequest represents a request to print labels with the configured print command
 type LabelTemplatePrintRequest struct {
-	ItemIDs []uuid.UUID      `json:"itemIds,omitempty"` // Simple list (1 copy each) - for backward compatibility
-	Items   []LabelPrintItem `json:"items,omitempty"`   // Items with individual quantities
-	Copies  int              `json:"copies"`            // Default copies per label (used if item.quantity is 0)
+	ItemIDs []uuid.UUID      `json:"itemIds,omitempty"`
+	Items   []LabelPrintItem `json:"items,omitempty"`
+	Copies  int              `json:"copies"`
+	Printer string           `json:"printer,omitempty"`
 }
 
 // LabelTemplatePrintResponse represents the result of a direct print operation
@@ -603,6 +652,12 @@ func (ctrl *V1Controller) HandleLabelTemplatesPrint() errchain.HandlerFunc {
 		req, err := adapters.DecodeBody[LabelTemplatePrintRequest](r)
 		if err != nil {
 			return err
+		}
+
+		if req.Printer != "" {
+			if _, _, err := resolvePrinter(ctrl.config, req.Printer, nil); err != nil {
+				return validate.NewRequestError(err, http.StatusBadRequest)
+			}
 		}
 
 		// Build items list from either Items (with quantities) or ItemIDs (backward compatible)
@@ -685,7 +740,14 @@ func (ctrl *V1Controller) HandleLabelTemplatesPrint() errchain.HandlerFunc {
 				copies = clampCopies(printItem.Quantity)
 			}
 
-			if err := printTemplateLabel(r.Context(), ctrl.config, template, pngData, itemData.Name, itemData.URL(), copies); err != nil {
+			printerHost, printerPort, err := resolvePrinter(ctrl.config, req.Printer, itemData.Tags)
+			if err != nil {
+				return server.JSON(w, http.StatusBadRequest, map[string]string{
+					"error": err.Error(),
+				})
+			}
+
+			if err := printTemplateLabel(r.Context(), ctrl.config, template, pngData, itemData.Name, itemData.URL(), copies, printerHost, printerPort); err != nil {
 				log.Warn().Err(err).Str("itemID", printItem.ID.String()).Msg("print command failed")
 				return server.JSON(w, http.StatusOK, LabelTemplatePrintResponse{
 					Success:    false,
@@ -938,9 +1000,10 @@ type LabelPrintLocation struct {
 
 // LabelTemplatePrintLocationsRequest represents a request to print location labels directly
 type LabelTemplatePrintLocationsRequest struct {
-	LocationIDs []uuid.UUID          `json:"locationIds,omitempty"` // Simple list (1 copy each)
-	Locations   []LabelPrintLocation `json:"locations,omitempty"`   // Locations with individual quantities
-	Copies      int                  `json:"copies"`                // Default copies per label
+	LocationIDs []uuid.UUID          `json:"locationIds,omitempty"`
+	Locations   []LabelPrintLocation `json:"locations,omitempty"`
+	Copies      int                  `json:"copies"`
+	Printer     string               `json:"printer,omitempty"`
 }
 
 // HandleLabelTemplatesPrintLocations godoc
@@ -967,6 +1030,12 @@ func (ctrl *V1Controller) HandleLabelTemplatesPrintLocations() errchain.HandlerF
 		req, err := adapters.DecodeBody[LabelTemplatePrintLocationsRequest](r)
 		if err != nil {
 			return err
+		}
+
+		if req.Printer != "" {
+			if _, _, err := resolvePrinter(ctrl.config, req.Printer, nil); err != nil {
+				return validate.NewRequestError(err, http.StatusBadRequest)
+			}
 		}
 
 		// Build locations list from either Locations (with quantities) or LocationIDs
@@ -1048,7 +1117,14 @@ func (ctrl *V1Controller) HandleLabelTemplatesPrintLocations() errchain.HandlerF
 				copies = clampCopies(printLoc.Quantity)
 			}
 
-			if err := printTemplateLabel(r.Context(), ctrl.config, template, pngData, locationData.Name, locationData.URL(), copies); err != nil {
+			printerHost, printerPort, err := resolvePrinter(ctrl.config, req.Printer, locationData.Tags)
+			if err != nil {
+				return server.JSON(w, http.StatusBadRequest, map[string]string{
+					"error": err.Error(),
+				})
+			}
+
+			if err := printTemplateLabel(r.Context(), ctrl.config, template, pngData, locationData.Name, locationData.URL(), copies, printerHost, printerPort); err != nil {
 				log.Warn().Err(err).Str("locationID", printLoc.ID.String()).Msg("print command failed")
 				return server.JSON(w, http.StatusOK, LabelTemplatePrintResponse{
 					Success:    false,

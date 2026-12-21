@@ -76,7 +76,7 @@ func TestPrintPNG_RemovesTempFile(t *testing.T) {
 
 func TestPrintCommandDefaults_NoMissingKeys(t *testing.T) {
 	d := printCommandDefaults()
-	for _, k := range []string{"FileName", "Width", "Height", "WidthMm", "HeightMm", "Dpi", "URL", "TitleText", "Copies"} {
+	for _, k := range []string{"FileName", "Width", "Height", "WidthMm", "HeightMm", "Dpi", "URL", "TitleText", "Copies", "PrinterHost", "PrinterPort"} {
 		assert.Contains(t, d, k)
 	}
 	assert.Equal(t, "1", d["Copies"])
@@ -106,4 +106,30 @@ func TestRunPrintCommand_TimesOut(t *testing.T) {
 	// claiming the 60 s command timeout fired.
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Contains(t, err.Error(), "aborted")
+}
+
+func TestPrintPNG_PassesPrinterHostAndPort(t *testing.T) {
+	skipOnWindows(t, "uses sh")
+
+	dir := t.TempDir()
+	record := filepath.Join(dir, "printer")
+	script := filepath.Join(dir, "run.sh")
+
+	scriptContent := `#!/bin/sh
+printf '%s:%s\n' "$2" "$3" > "$1"
+`
+	require.NoError(t, os.WriteFile(script, []byte(scriptContent), 0o700))
+
+	cfg := printCfg("sh " + script + " " + record + " {{.PrinterHost}} {{.PrinterPort}}")
+
+	data := map[string]string{
+		"PrinterHost": "dymo-gateway",
+		"PrinterPort": "1632",
+	}
+
+	require.NoError(t, PrintPNG(context.Background(), cfg, []byte("fake-png"), data, 1))
+
+	got, err := os.ReadFile(record)
+	require.NoError(t, err)
+	assert.Equal(t, "dymo-gateway:1632\n", string(got))
 }

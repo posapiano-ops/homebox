@@ -485,6 +485,8 @@ func printCommandDefaults() map[string]string {
 		m[k] = ""
 	}
 	m["Copies"] = "1"
+	m["PrinterHost"] = ""
+	m["PrinterPort"] = ""
 	return m
 }
 
