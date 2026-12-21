@@ -1,0 +1,78 @@
+---
+title: Multi-Printer DYMO Support
+description: Configure multiple DYMO label printers with automatic routing in Homebox.
+---
+
+This feature extends Homebox server-side label printing to support multiple
+DYMO printers, with manual selection and automatic routing based on entity tags.
+
+> [!NOTE]
+> This functionality is an extension maintained in the Homebox-DYMO fork.
+> It is not part of the upstream Homebox implementation.
+
+## Overview
+
+The system supports two network-accessible CUPS print servers:
+
+| Printer | Device | Relay TCP port |
+|---|---|---:|
+| raspberry | Raspberry Pi SRVX5 | 1631 |
+| orange | Orange Pi Zero3 | 1632 |
+
+Homebox sends print jobs through a TCP relay to the CUPS service on the
+selected device.
+
+## Printer selection
+
+Three selection modes are available:
+
+- **Automatic**: select a printer using entity tags and the configured default.
+- **Raspberry Pi SRVX5**: send all labels to the Raspberry Pi.
+- **Orange Pi Zero3**: send all labels to the Orange Pi.
+
+Manual selection takes precedence over automatic routing.
+
+In automatic mode, Homebox evaluates the tags of each entity independently.
+This also applies to batch printing: labels in the same batch can be sent to
+different printers.
+
+## Automatic routing
+
+The default printer is Raspberry Pi SRVX5.
+
+The tag `stampa-orange` routes an entity to Orange Pi Zero3.
+
+| Entity tags | Selected printer |
+|---|---|
+| No `stampa-orange` tag | Raspberry Pi SRVX5 |
+| `stampa-orange` | Orange Pi Zero3 |
+
+The rule is evaluated independently for each item or location being printed.
+
+## Label formats
+
+Printer selection and label-size detection are independent.
+
+The print script selects the CUPS queue according to the label dimensions:
+
+| CUPS queue | Label format |
+|---|---|
+| DYMO_11355 | 51 × 19 mm |
+| DYMO_99012 | 89 × 36 mm |
+
+The selected printer receives the job using the appropriate queue and page size.
+
+## Printing workflow
+
+1. Homebox renders the label as a temporary PNG file.
+2. The backend resolves the destination printer.
+3. Homebox passes the printer host and port to the configured print command.
+4. The DYMO script identifies the label format.
+5. The script submits the job to the selected CUPS server.
+
+## Related documentation
+
+- [Configuration](./dymo-configuration)
+- [Deployment](./dymo-deployment)
+- [Testing](./dymo-testing)
+- [Homebox label templates](/en/user-guide/label-templates)

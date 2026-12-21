@@ -1,0 +1,351 @@
+---
+title: DYMO Multi-Printer Configuration
+description: Complete configuration guide for multiple DYMO printers and automatic label routing in Homebox.
+---
+
+This guide describes how to configure multiple DYMO printers in the Homebox-DYMO fork.
+
+The implementation supports manual printer selection, automatic routing based on entity tags, and a configurable default printer.
+
+> [!NOTE]
+> Multi-printer support is an extension maintained in the Homebox-DYMO fork. It is not part of the upstream Homebox implementation.
+
+## 1. Architecture
+
+Homebox uses a server-side print command to send rendered label images to a CUPS print server.
+
+The print path consists of:
+
+1. Homebox renders the label as a temporary PNG file.
+2. The backend determines the destination printer.
+3. Homebox passes the printer hostname and TCP relay port to the print script.
+4. The script selects the appropriate CUPS queue based on label dimensions.
+5. The print job is forwarded to the selected CUPS server.
+
+### Printer identifiers
+
+The example configuration uses these printer IDs:
+
+| Printer ID | Device | Relay TCP port |
+|---|---|---:|
+| `raspberry` | Raspberry Pi SRVX5 | 1631 |
+| `orange` | Orange Pi Zero3 | 1632 |
+
+Printer IDs are configuration identifiers. They are not hostnames or CUPS queue names.
+
+The TCP relay ports are configurable. They are not the standard CUPS port 631.
+
+## 2. Environment variables
+
+Configure the following variables in the Homebox container.
+
+| Variable | Description |
+|---|---|
+| `HBOX_PRINTERS_DEFAULT` | ID of the default printer |
+| `HBOX_PRINTERS_HOSTS` | Map of printer IDs to relay hostnames |
+| `HBOX_PRINTERS_PORTS` | Map of printer IDs to relay TCP ports |
+| `HBOX_PRINTERS_RULES` | Map of entity tags to printer IDs |
+| `HBOX_LABEL_MAKER_PRINT_COMMAND` | Server-side command used to print labels |
+
+### Example Docker Compose configuration
+
+```yaml
+environment:
+  HBOX_PRINTERS_DEFAULT: raspberry
+
+  HBOX_PRINTERS_HOSTS: "raspberry:dymo-gateway;orange:dymo-gateway"
+
+  HBOX_PRINTERS_PORTS: "raspberry:1631;orange:1632"
+
+  HBOX_PRINTERS_RULES: "stampa-orange:orange"
+
+  HBOX_LABEL_MAKER_PRINT_COMMAND: '/usr/local/bin/dymo-print.sh {{.Width}} {{.Height}} {{.FileName}} {{.PrinterHost}} {{.PrinterPort}}'
+```
+
+Replace `dymo-gateway` with the hostname reachable by the Homebox container in your deployment.
+
+### Map syntax
+
+The configuration maps use semicolons to separate entries and colons to separate keys and values.
+
+For example:
+
+```yaml
+HBOX_PRINTERS_HOSTS: "raspberry:dymo-gateway;orange:dymo-gateway"
+```
+
+This defines two printer IDs, both using the same relay hostname.
+
+The corresponding ports are configured separately:
+
+```yaml
+HBOX_PRINTERS_PORTS: "raspberry:1631;orange:1632"
+```
+
+Every configured printer must have a corresponding hostname and port.
+
+## 3. Printer selection
+
+The print dialog offers three choices:
+
+- **Automatic**: use tag rules and the default printer.
+- **Raspberry Pi SRVX5**: explicitly select the Raspberry Pi.
+- **Orange Pi Zero3**: explicitly select the Orange Pi.
+
+The selection is sent to the backend with the print request.
+
+### Selection precedence
+
+Homebox resolves the destination printer in this order:
+
+1. Manual printer selection.
+2. First matching automatic tag rule.
+3. Configured default printer.
+
+A manual selection overrides all automatic rules and applies to every label in the print request.
+
+In Automatic mode, the backend evaluates the tags of each entity independently.
+
+This applies to both items and locations.
+
+### Default printer
+
+Configure the default printer using:
+
+```yaml
+HBOX_PRINTERS_DEFAULT: raspberry
+```
+
+Entities without a matching automatic rule are sent to Raspberry Pi SRVX5.
+
+## 4. Automatic routing with entity tags
+
+Automatic routing uses tags assigned directly to Homebox entities.
+
+Example:
+
+```yaml
+HBOX_PRINTERS_RULES: "stampa-orange:orange"
+```
+
+An entity carrying the `stampa-orange` tag is routed to Orange Pi Zero3.
+
+| Entity tags | Destination |
+|---|---|
+| No matching tag | Raspberry Pi SRVX5 |
+| `stampa-orange` | Orange Pi Zero3 |
+
+The tag must be assigned to the item or location itself.
+
+### Multiple entities and batch printing
+
+Automatic routing is evaluated separately for each entity.
+
+For example, a batch containing four items can be routed as follows:
+
+| Item | Tag | Destination |
+|---|---|---|
+| Item A | None | Raspberry Pi |
+| Item B | `stampa-orange` | Orange Pi |
+| Item C | None | Raspberry Pi |
+| Item D | `stampa-orange` | Orange Pi |
+
+This allows a single batch-print request to send labels to different printers.
+
+The same behavior applies to location labels.
+
+## 5. Server-side print command
+
+The print command is configured through:
+
+```yaml
+HBOX_LABEL_MAKER_PRINT_COMMAND: '/usr/local/bin/dymo-print.sh {{.Width}} {{.Height}} {{.FileName}} {{.PrinterHost}} {{.PrinterPort}}'
+```
+
+The command must be available inside the Homebox container.
+
+### Supported placeholders
+
+| Placeholder | Description |
+|---|---|
+| `{{.Width}}` | Rendered label width in pixels |
+| `{{.Height}}` | Rendered label height in pixels |
+| `{{.FileName}}` | Path to the temporary PNG file |
+| `{{.PrinterHost}}` | Selected printer relay hostname |
+| `{{.PrinterPort}}` | Selected printer relay TCP port |
+
+`PrinterHost` and `PrinterPort` are extensions provided by the Homebox-DYMO fork.
+
+The backend splits the configured command into arguments before substituting placeholders. Keep this command administrator-controlled.
+
+### Script installation
+
+The script must be installed inside the container, for example:
+
+```yaml
+volumes:
+  - ./scripts/dymo-print.sh:/usr/local/bin/dymo-print.sh:ro
+```
+
+Ensure that the script is executable on the host:
+
+```bash
+chmod +x scripts/dymo-print.sh
+```
+
+Check its availability inside the container:
+
+```bash
+docker exec homebox test -x /usr/local/bin/dymo-print.sh
+```
+
+## 6. DYMO print script
+
+The script receives five arguments:
+
+```text
+Width Height FileName PrinterHost PrinterPort
+```
+
+It validates the arguments, identifies the label format, and submits the job to the selected CUPS server.
+
+### Label format detection
+
+The current implementation recognizes two label formats:
+
+| CUPS queue | Label dimensions |
+|---|---|
+| `DYMO_11355` | 51 × 19 mm |
+| `DYMO_99012` | 89 × 36 mm |
+
+The script uses the rendered image dimensions to select the appropriate queue.
+
+Printer selection and label-size detection are independent: choosing a printer does not change the label format.
+
+### CUPS submission
+
+The print command uses the following options:
+
+```bash
+lp \
+  -h "${PRINTER_HOST}:${PRINTER_PORT}" \
+  -d "$QUEUE" \
+  -o "PageSize=$PAGE" \
+  -o landscape \
+  -o Resolution=300dpi \
+  "$FILE"
+```
+
+The destination must expose a reachable CUPS service through the configured TCP relay.
+
+## 7. Network requirements
+
+The Homebox container must be able to reach the configured relay hostname and TCP port.
+
+For the example configuration:
+
+| Destination | Relay port |
+|---|---:|
+| Raspberry Pi relay | 1631 |
+| Orange Pi relay | 1632 |
+
+The relay forwards the TCP connection to the CUPS service on the corresponding device.
+
+CUPS normally listens on TCP port 631 on the printer server. The relay ports are separate entry points used by Homebox.
+
+Verify connectivity from the Homebox container:
+
+```bash
+docker exec homebox sh -c 'nc -vz dymo-gateway 1631'
+```
+
+For the second printer:
+
+```bash
+docker exec homebox sh -c 'nc -vz dymo-gateway 1632'
+```
+
+Replace the container name and hostname as appropriate.
+
+A successful TCP connection verifies network reachability; it does not by itself prove that the CUPS queue or physical printer is working.
+
+## 8. Configuration validation
+
+Homebox validates printer configuration during startup.
+
+Check the container logs:
+
+```bash
+docker logs homebox --tail 100
+```
+
+Inspect the configured environment variables:
+
+```bash
+docker exec homebox env | grep -E '^HBOX_PRINTERS_|^HBOX_LABEL_MAKER_PRINT_COMMAND='
+```
+
+Verify the script:
+
+```bash
+docker exec homebox ls -l /usr/local/bin/dymo-print.sh
+```
+
+Verify the CUPS client:
+
+```bash
+docker exec homebox command -v lp
+```
+
+## 9. Troubleshooting
+
+### Printer is not selected correctly
+
+Check:
+
+- The printer ID exists in `HBOX_PRINTERS_HOSTS`.
+- The same ID exists in `HBOX_PRINTERS_PORTS`.
+- The default printer ID is configured correctly.
+- The tag is assigned to the entity, not just mentioned in its name or description.
+- The print dialog is set to Automatic if automatic routing is expected.
+
+### Automatic routing always uses the default printer
+
+Verify the routing rule:
+
+```yaml
+HBOX_PRINTERS_RULES: "stampa-orange:orange"
+```
+
+Check that the tag spelling matches the entity tag and that `orange` is a configured printer ID.
+
+### Connection to the print server fails
+
+Check:
+
+- The relay container is running.
+- The relay hostname resolves inside the Homebox container.
+- The configured TCP port is reachable.
+- The relay can reach the CUPS service on the target device.
+
+### Script cannot be executed
+
+Check the mount and permissions:
+
+```bash
+docker exec homebox ls -l /usr/local/bin/dymo-print.sh
+docker exec homebox test -x /usr/local/bin/dymo-print.sh
+```
+
+### Label format is not recognized
+
+Check the dimensions passed to the script and compare them with the supported label formats.
+
+The script must receive valid numeric dimensions and an existing PNG file.
+
+## 10. Related documentation
+
+- [Multi-Printer DYMO Support](./dymo-multi-printer)
+- [Deployment](./dymo-deployment)
+- [Testing](./dymo-testing)
+- [Homebox label templates](/en/user-guide/label-templates)

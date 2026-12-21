@@ -1,0 +1,134 @@
+---
+title: DYMO Multi-Printer Deployment
+description: Deploy Homebox with multiple DYMO printers using Docker, CUPS and TCP relays.
+---
+
+This guide describes the deployment architecture for the Homebox-DYMO multi-printer extension.
+
+## 1. Architecture overview
+
+The system consists of Homebox running in Docker, one or more devices running CUPS and connected to DYMO printers, and TCP relays forwarding print traffic from Homebox to the CUPS servers.
+
+The application communicates with the relays rather than directly with the physical printers.
+
+## 2. Network topology
+
+| Component | Purpose | TCP port |
+|---|---|---:|
+| Homebox | Label rendering and printer selection | 7745 |
+| Raspberry Pi relay | Forward requests to Raspberry Pi CUPS | 1631 |
+| Orange Pi relay | Forward requests to Orange Pi CUPS | 1632 |
+| CUPS | Print service on each device | 631 |
+
+The relay ports are configurable. Use a hostname reachable from the Homebox container, such as `dymo-gateway`.
+
+## 3. CUPS print servers
+
+Each printer device must have CUPS installed and running, the DYMO printer connected and detected, the required CUPS queues configured, and network access to CUPS from its relay.
+
+| Queue | Label format |
+|---|---|
+| `DYMO_11355` | 51 × 19 mm |
+| `DYMO_99012` | 89 × 36 mm |
+
+Check configured queues:
+
+```bash
+lpstat -p -d
+```
+
+Check that CUPS is listening:
+
+```bash
+ss -lntp | grep 631
+```
+
+CUPS must accept connections from the relay host. Restrict access to trusted network interfaces and hosts.
+
+## 4. TCP relay
+
+A relay forwards a TCP connection from Homebox to the CUPS service.
+
+Raspberry Pi example (listens on TCP 1631 and forwards to CUPS on port 631):
+
+```bash
+socat TCP-LISTEN:1631,fork,reuseaddr TCP:<RASPBERRY_VPN_IP>:631
+```
+
+Orange Pi example:
+
+```bash
+socat TCP-LISTEN:1632,fork,reuseaddr TCP:<ORANGE_VPN_IP>:631
+```
+
+Replace the placeholders with the actual VPN addresses of the devices.
+
+These commands illustrate the forwarding configuration. A production deployment should run the relay under a service manager or as a supervised container with an appropriate restart policy.
+
+## 5. Docker deployment
+
+The Homebox container must be able to resolve the relay hostname and connect to both relay ports.
+
+Example environment configuration:
+
+```yaml
+environment:
+  HBOX_PRINTERS_DEFAULT: raspberry
+  HBOX_PRINTERS_HOSTS: "raspberry:dymo-gateway;orange:dymo-gateway"
+  HBOX_PRINTERS_PORTS: "raspberry:1631;orange:1632"
+  HBOX_PRINTERS_RULES: "stampa-orange:orange"
+  HBOX_LABEL_MAKER_PRINT_COMMAND: '/usr/local/bin/dymo-print.sh {{.Width}} {{.Height}} {{.FileName}} {{.PrinterHost}} {{.PrinterPort}}'
+```
+
+Mount the print script inside the container:
+
+```yaml
+volumes:
+  - ./scripts/dymo-print.sh:/usr/local/bin/dymo-print.sh:ro
+```
+
+Ensure the script is executable on the host.
+
+## 6. Docker network considerations
+
+The Homebox container must share a network path to the relay service. If the relay runs in another container, ensure that it is running, its listening ports are reachable from Homebox, its hostname resolves correctly, and it can reach the target CUPS server.
+
+Do not expose relay ports publicly unless required and protected by appropriate network controls.
+
+## 7. Deployment verification
+
+Check the Homebox container:
+
+```bash
+docker ps
+docker logs homebox --tail 100
+```
+
+Check relay connectivity from Homebox:
+
+```bash
+docker exec homebox sh -c 'nc -vz dymo-gateway 1631'
+docker exec homebox sh -c 'nc -vz dymo-gateway 1632'
+```
+
+Check CUPS queues:
+
+```bash
+lpstat -p
+```
+
+A successful relay connection confirms network reachability, not successful physical printing.
+
+## 8. Deployment status and limitations
+
+The Raspberry Pi SRVX5 is the currently configured and working DYMO print server.
+
+The Orange Pi Zero3 is a planned second print server. Its CUPS installation, printer connection and relay must be completed before physical printing through that device can be considered operational.
+
+The application-side printer selection and routing logic can be tested independently of physical printer availability.
+
+## Related documentation
+
+- [Multi-Printer DYMO Support](./dymo-multi-printer)
+- [Configuration](./dymo-configuration)
+- [Testing](./dymo-testing)

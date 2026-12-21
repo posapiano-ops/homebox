@@ -1,0 +1,162 @@
+---
+title: DYMO Multi-Printer Testing
+description: Test printer selection, automatic routing and batch printing in Homebox.
+---
+
+This guide describes how to validate the multi-printer functionality in the Homebox-DYMO fork.
+
+Tests should be performed in a development environment before deploying changes to production.
+
+## 1. Backend tests
+
+Run the Go test suite from the repository root:
+
+```bash
+go test ./...
+```
+
+If Go is not installed locally, run the tests inside the project Docker build image:
+
+```bash
+docker run --rm --entrypoint go homebox-printer-dev test ./...
+```
+
+The tests cover printer configuration validation, environment variable parsing, manual printer selection, automatic tag-based routing, default printer selection, and passing printer hostname and port to the print command.
+
+## 2. Frontend validation
+
+Run the frontend checks from the `frontend` directory:
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm build
+```
+
+These commands validate code style, TypeScript types and the production frontend build.
+
+If the development environment does not have Node.js and pnpm installed, use the project's Node.js Docker environment.
+
+## 3. Docker image build
+
+Build the Homebox development image:
+
+```bash
+docker build -t homebox-printer-selection:test .
+```
+
+Verify that the image contains the print script and CUPS client:
+
+```bash
+docker run --rm --entrypoint sh homebox-printer-selection:test -c '
+  ls -l /app/api
+  command -v lp
+'
+```
+
+## 4. Isolated print testing
+
+Do not use production printers during initial application testing.
+
+An isolated test environment can use a separate Homebox container, a separate Docker volume, a different local HTTP port, and a fake `lp` executable that records print arguments instead of submitting physical jobs.
+
+This allows routing behavior to be validated without sending labels to real printers.
+
+## 5. Manual printer selection
+
+Open the label print dialog and select the server-side printing destination.
+
+| Selection | Expected relay port |
+|---|---:|
+| Raspberry Pi SRVX5 | 1631 |
+| Orange Pi Zero3 | 1632 |
+
+Verify that the selected printer overrides automatic tag rules.
+
+## 6. Automatic routing
+
+Set the default printer:
+
+```yaml
+HBOX_PRINTERS_DEFAULT: raspberry
+```
+
+Configure the automatic rule:
+
+```yaml
+HBOX_PRINTERS_RULES: "stampa-orange:orange"
+```
+
+| Entity tags | Expected relay port |
+|---|---:|
+| No matching tag | 1631 |
+| `stampa-orange` | 1632 |
+
+The tag must be assigned to the Homebox entity.
+
+## 7. Batch printing
+
+Create a batch containing entities with and without the `stampa-orange` tag.
+
+| Entity | Tag | Expected relay port |
+|---|---|---:|
+| Item A | None | 1631 |
+| Item B | `stampa-orange` | 1632 |
+| Item C | None | 1631 |
+| Item D | `stampa-orange` | 1632 |
+
+Automatic routing must be evaluated separately for every entity in the batch. Repeat the test with location labels.
+
+## 8. Verify print arguments
+
+When using a fake `lp` executable, record the arguments passed by the print script.
+
+The output should contain the selected relay address and port:
+
+```text
+-h dymo-gateway:1631
+```
+
+or:
+
+```text
+-h dymo-gateway:1632
+```
+
+Also verify the selected CUPS queue and page size. For example:
+
+```text
+-d DYMO_11355
+-o PageSize=w54h144
+```
+
+The expected queue depends on the rendered label dimensions.
+
+## 9. Physical printer testing
+
+After application-level tests pass, test with a real CUPS server and DYMO printer.
+
+Verify that the relay is reachable from Homebox, the CUPS server accepts the connection, the required queue exists, the print job is accepted, and the physical label is printed with the expected format.
+
+Application routing tests do not replace physical printing tests.
+
+## 10. Test results
+
+The development validation performed for this extension confirmed:
+
+- Backend Go tests passed.
+- Frontend lint, type checking and production build completed.
+- The Docker development image built successfully.
+- Manual selection routed jobs to the configured ports.
+- Automatic routing used the default printer when no rule matched.
+- The `stampa-orange` tag selected the Orange Pi destination.
+- Batch printing routed individual entities independently.
+- Location labels followed the same routing rules.
+
+The routing tests used a fake `lp` executable. They validated application behavior and command arguments, not physical printing through both devices.
+
+## Related documentation
+
+- [Multi-Printer DYMO Support](./dymo-multi-printer)
+- [Configuration](./dymo-configuration)
+- [Deployment](./dymo-deployment)
