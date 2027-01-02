@@ -102,3 +102,46 @@ func TestRotatedTextRejectsOversizedBuffers(t *testing.T) {
 		t.Fatal("expected an error for an oversized rotated text element")
 	}
 }
+
+// An "L" leaves one corner of its box empty. Turning it clockwise moves that
+// corner from the top right to the bottom right, turning it the other way moves
+// it to the top left.
+func TestRotatedTextTurnsTheWayTheEditorDoes(t *testing.T) {
+	r, err := NewTemplateRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name        string
+		angle       float64
+		left, top   float64
+		right, down int // which half of the ink box must be empty
+	}{
+		{"quarter turn clockwise", 90, 150, 20, 1, 1},
+		{"quarter turn anticlockwise", 270, 20, 150, 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			img := whiteLabel(220, 220)
+			elem := parseCanvasElement(canvasObject("textbox", tt.left, tt.top, 60, 90, map[string]interface{}{
+				"text": "L", frameKeyFont: 80.0, "fill": black, keyOriginX: topLeft, keyOriginY: "top",
+			}))
+			elem.Angle = tt.angle
+			if err := r.renderElement(img, elem, nil, 96); err != nil {
+				t.Fatal(err)
+			}
+			box, ok := inkBounds(img)
+			if !ok {
+				t.Fatal("rotated text rendered nothing")
+			}
+			w, h := box.Dx()/2, box.Dy()/2
+			corner := image.Rect(0, 0, w, h).Add(box.Min).Add(image.Pt(tt.right*(box.Dx()-w), tt.down*(box.Dy()-h)))
+			for y := corner.Min.Y; y < corner.Max.Y; y++ {
+				for x := corner.Min.X; x < corner.Max.X; x++ {
+					if v, _, _, _ := img.At(x, y).RGBA(); v < 0x8000 {
+						t.Fatalf("unexpected ink at %d,%d: text is turned the wrong way", x, y)
+					}
+				}
+			}
+		})
+	}
+}

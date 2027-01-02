@@ -794,8 +794,8 @@ func (r *TemplateRenderer) renderTextRotated(img *image.RGBA, elem CanvasElement
 
 	// Rotate the temporary image about its centre, growing the bounds so a
 	// wide line of text turned on end is not clipped to its unrotated box.
-	// Fabric.js uses clockwise rotation, bild's transform.Rotate uses counter-clockwise
-	rotatedImg := transform.Rotate(tempImg, -elem.Angle, &transform.RotationOptions{ResizeBounds: true})
+	// Fabric.js and bild both turn clockwise for a positive angle.
+	rotatedImg := transform.Rotate(tempImg, elem.Angle, &transform.RotationOptions{ResizeBounds: true})
 	rotatedBounds := rotatedImg.Bounds()
 
 	// Fabric rotates an object about its (top-left) origin, so find where the
